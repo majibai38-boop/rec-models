@@ -95,7 +95,7 @@ P1-05 可先用明确标识的测试产物实现归档，P1-06 可用同一合�
 
 验收：网页数据与归档 JSON 一致；失败、跳过、缺失和无效结果有明确展示；删除/重建可选索引不会丢原始结果；未启动 Web 时 Skill 返回归档位置而非伪造链接。
 
-**P1-06 本地进度（2026-11-30）：** 已实现 `benchmark_web/`：标准库只读 HTTP 服务，扫描 `runs/` 并复用归档校验；列表支持 `q` / `status` 筛选，详情展示归档状态、阶段、指标与文件；文本/JSON 预览、二进制下载；文件读取限定 `artifacts.json` 清单并阻止路径穿越，预览强制 `text/plain`，响应带 CSP 与 nosniff；`--list` 可只输出索引 JSON。Web 测试 13 项通过。SSH 归档已实现并在 119 上随测试套件通过，但未连接真实目标；完整端到端演示尚未实现，119 上的 Web 验收也尚未执行（等待设备2 的 `task_manifest` profile 部署），因此 P1-06 保持未勾选。
+**P1-06 本地进度（2026-11-30）：** 已实现 `benchmark_web/`：标准库只读 HTTP 服务，扫描 `runs/` 并复用归档校验；列表支持 `q` / `status` 筛选，详情展示归档状态、阶段、指标与文件；文本/JSON 预览、二进制下载；文件读取限定 `artifacts.json` 清单并阻止路径穿越，预览强制 `text/plain`，响应带 CSP 与 nosniff；`--list` 可只输出索引 JSON。Web 测试 13 项通过。**真实链路已在设备2 上验证**：设备2 启动 Web 读取本机归档，能浏览从 119 容器取回的 `ssh-probe/attempt-1` 并下载文件（rec-models-fork#5）。完整三步演示仍待 P1-02～P1-04，因此 P1-06 保持未勾选。
 
 ## 交付批次与下一步
 
@@ -116,6 +116,7 @@ P1-05 可先用明确标识的测试产物实现归档，P1-06 可用同一合�
 - 2026-11-30：`a5d02ef` 在 119 上通过同样的 3 项内置验收（caw issue #45），覆盖 101 项测试（含 SSH 归档的本地替身测试）；`validation_digest` 仍为 `51e8c200…`，与本地一致。
 - 2026-11-30：`6edf13c`（远程执行层）在 119 上通过同样的 3 项内置验收（caw issue #46），覆盖 112 项测试；`validation_digest` 仍为 `51e8c200…`，清单未改动。
 - 2026-11-30：`e76cf64`（容器执行）在 119 上通过同样的 3 项内置验收（caw issue #47），覆盖 116 项测试；`validation_digest` 仍为 `51e8c200…`。真实容器联调仍由设备2按仓库 issue #5 的任务卡执行。
+- 2026-11-30：设备2 → 119 容器真实联调通过（rec-models-fork#5）：容器 `ly_gr_1016`、镜像 `a5_server_test:0902`（digest `bdcd26…f0bfe4`）、`/home` bind-mount、容器内 Python 3.11.0；`preflight` → `run`（容器内 `probe`）→ `fetch` → `publish` → `verify` → 设备2 本地 Web 全部成功。仍无模型训练/测量；`archive.transport=ssh` 的 push 路径与 P1-02 环境脚本未验证。
 - 仍属离线软件验证：不含 GPU/NPU 执行、真实 SSH 目标与 Web 端到端演示。
 
 ## 旧计划如何处理
