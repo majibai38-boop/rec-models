@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import html
 import json
+import re
 from urllib.parse import quote
 
 STYLE = """
@@ -59,7 +60,7 @@ def _bytes(value):
 def _time(value):
     if not value:
         return "—"
-    return str(value).replace("T", " ")[:19]
+    return re.sub(r"\.\d+", "", str(value)).replace("T", " ")
 
 
 def _value(value):
