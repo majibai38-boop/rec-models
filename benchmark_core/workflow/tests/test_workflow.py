@@ -151,6 +151,21 @@ class WorkflowTest(unittest.TestCase):
         with self.assertRaises(ConfigError):
             validate_workflow(broken)
 
+    def test_ssh_execution_is_accepted_and_normalized(self):
+        self.workflow["execution"] = {"transport": "ssh", "host": "bench-exec",
+                                      "work_root": "/srv/recbench/runs"}
+        self.write_documents()
+        resolved = self.resolve()["resolved"]
+        self.assertEqual(resolved["execution"], {"transport": "ssh", "host": "bench-exec",
+                                                 "work_root": "/srv/recbench/runs", "python": "python3"})
+        self.workflow["execution"] = {"transport": "docker"}
+        self.write_documents()
+        with self.assertRaises(ConfigError):
+            validate_workflow(self.workflow)
+        self.workflow["execution"] = {"transport": "ssh", "host": "bench-exec"}
+        with self.assertRaises(ConfigError):
+            validate_workflow(self.workflow)
+
     def test_unknown_target_lists_available_targets(self):
         self.workflow["target_id"] = "tpu"
         self.write_documents()
@@ -287,6 +302,16 @@ class ManifestTest(unittest.TestCase):
         value["phases"]["run"]["state"] = "done"
         with self.assertRaises(ConfigError):
             validate_manifest(value)
+
+    def test_manifest_allows_ssh_execution_with_a_host(self):
+        execution = {**self.execution, "transport": "ssh", "host": "bench-exec"}
+        value = new_manifest("run-1", "attempt-1", source=self.source, execution=execution,
+                             archive=self.archive, created_at=NOW)
+        self.assertEqual(value["execution"]["transport"], "ssh")
+        broken = {key: item for key, item in execution.items() if key != "host"}
+        with self.assertRaises(ConfigError):
+            new_manifest("run-1", "attempt-1", source=self.source, execution=broken,
+                         archive=self.archive, created_at=NOW)
 
     def test_invalid_result_requires_reason(self):
         value = self.manifest()

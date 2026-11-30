@@ -11,8 +11,9 @@ import datetime as dt
 import re
 from pathlib import Path
 
+from benchmark_core.execution.remote import validate_settings as validate_execution_settings
 from benchmark_core.inventory.config import (
-    ConfigError, fingerprint, load_config, load_json, resolve_node, text,
+    ConfigError, fields, fingerprint, load_config, load_json, resolve_node, text,
 )
 from benchmark_core.planning.contracts import exact, validate_recipe, validate_spec
 from benchmark_core.planning.planner import plan
@@ -38,6 +39,16 @@ _HASH_FIELDS = (
 )
 
 
+def _execution(value):
+    """Normalise the execution declaration; ssh settings are validated by the execution layer."""
+    if value.get("transport") == "local":
+        return {"transport": "local"}
+    settings = validate_execution_settings(host=value["host"], work_root=value["work_root"],
+                                           python=value.get("python", "python3"))
+    return {"transport": "ssh", "host": settings["host"], "work_root": settings["work_root"],
+            "python": settings["python"]}
+
+
 def validate_workflow(value):
     """Validate only the workflow document; no file is read and nothing is executed."""
     exact(value, "schema_version benchmark_spec inventory_config environment_recipe target_id "
@@ -48,9 +59,18 @@ def validate_workflow(value):
         text(value[key], f"workflow.{key}")
     text(value["target_id"], "workflow.target_id", True)
     execution = value["execution"]
-    exact(execution, "transport", "workflow.execution")
-    if execution["transport"] != "local":
-        raise ConfigError("workflow.execution.transport: phase 1 runs only on the machine that starts the Skill/CLI")
+    if not isinstance(execution, dict):
+        raise ConfigError("workflow.execution: expected an object")
+    transport = execution.get("transport")
+    if transport == "local":
+        exact(execution, "transport", "workflow.execution")
+    elif transport == "ssh":
+        fields(execution, {"transport", "host", "work_root", "python"},
+               {"transport", "host", "work_root"}, "workflow.execution")
+        validate_execution_settings(host=execution["host"], work_root=execution["work_root"],
+                                    python=execution.get("python", "python3"))
+    else:
+        raise ConfigError("workflow.execution.transport: expected local or ssh")
     archive = value["archive"]
     exact(archive, "transport host root web_base_url", "workflow.archive")
     transport = archive["transport"]
@@ -196,6 +216,7 @@ def resolve_workflow(workflow, *, workflow_path, entry_workspace=None, snapshot_
         "recipe": {"id": recipe["id"], "backend": recipe["backend"], "state": recipe["state"]},
         "archive": archive,
         "profile": copy.deepcopy(workflow["profile"]),
+        "execution": _execution(workflow["execution"]),
         "run_count": len(target_plan["runs"]),
     }
     return {"request": request, "resolved": resolved, "spec": effective_spec, "plan": target_plan,

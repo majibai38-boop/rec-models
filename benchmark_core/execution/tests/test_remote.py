@@ -1,0 +1,142 @@
+"""Remote-execution tests against local ssh/scp doubles; no real host is contacted."""
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+
+from benchmark_core.archive.layout import attempt_staging
+from benchmark_core.archive.publish import publish, verify
+from benchmark_core.execution.__main__ import main
+from benchmark_core.execution.remote import fetch, preflight, run_steps, validate_settings
+from benchmark_core.inventory.config import ConfigError
+
+FAKES = Path(__file__).resolve().parent / "fakes"
+PYTHON = sys.executable
+
+
+class RemoteExecutionTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.remote_root = Path(self.temp.name) / "exec-host"
+        self.remote_root.mkdir()
+        self.archive_root = Path(self.temp.name) / "local-archive"
+        self.previous = os.environ.get("FAKE_SSH_ROOT")
+        os.environ["FAKE_SSH_ROOT"] = str(self.remote_root)
+        self.addCleanup(self._restore)
+
+    def _restore(self):
+        if self.previous is None:
+            os.environ.pop("FAKE_SSH_ROOT", None)
+        else:
+            os.environ["FAKE_SSH_ROOT"] = self.previous
+
+    def settings(self, root="/runs"):
+        return validate_settings(host="bench-exec", work_root=root, python="python",
+                                 ssh_command=[PYTHON, str(FAKES / "fake_ssh.py")],
+                                 scp_command=[PYTHON, str(FAKES / "fake_scp.py")])
+
+    def steps(self, *, fail=False):
+        return [
+            {"name": "prepare", "command": [PYTHON, "-c", "print('prepared')"]},
+            {"name": "measure", "command": [PYTHON, "-c",
+                                            "import pathlib;pathlib.Path('metrics.json').write_text('{}')\n"
+                                            + ("raise SystemExit(1)" if fail else "print('ok')")]},
+            {"name": "unused", "command": [PYTHON, "-c", "print('should not run')"]},
+        ]
+
+    def remote_attempt(self, run_id="run-1", attempt_id="attempt-1"):
+        return self.remote_root / "runs" / run_id / attempt_id
+
+    def test_preflight_creates_work_root(self):
+        result = preflight(self.settings())
+        self.assertEqual(result["status"], "ok")
+        self.assertTrue((self.remote_root / "runs").is_dir())
+        self.assertIn("python", result)
+
+    def test_run_steps_captures_logs_and_steps_file(self):
+        result = run_steps(self.settings(), "run-1", "attempt-1", self.steps())
+        self.assertEqual(result["status"], "passed")
+        self.assertEqual([step["name"] for step in result["steps"]], ["prepare", "measure", "unused"])
+        work = self.remote_attempt()
+        self.assertEqual((work / "logs" / "prepare.log").read_text(encoding="utf-8").strip(), "prepared")
+        self.assertTrue((work / "metrics.json").is_file())
+        steps_file = json.loads((work / "steps.json").read_text(encoding="utf-8"))
+        self.assertEqual(steps_file["status"], "passed")
+
+    def test_failed_step_stops_the_remaining_steps(self):
+        result = run_steps(self.settings(), "run-1", "attempt-1", self.steps(fail=True))
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual([step["name"] for step in result["steps"]], ["prepare", "measure"])
+        self.assertEqual(result["steps"][1]["exit_code"], 1)
+        self.assertFalse((self.remote_attempt() / "logs" / "unused.log").exists())
+
+    def test_fetch_then_publish_produces_a_verified_local_archive(self):
+        run_steps(self.settings(), "run-1", "attempt-1", self.steps())
+        fetched = fetch(self.settings(), "run-1", "attempt-1", self.archive_root)
+        staging = Path(fetched["staging"])
+        self.assertEqual(staging, attempt_staging(self.archive_root, "run-1", "attempt-1"))
+        self.assertTrue((staging / "logs" / "prepare.log").is_file())
+        result = publish(self.archive_root, "run-1", "attempt-1")
+        self.assertEqual(result["status"], "published")
+        final = Path(result["path"])
+        self.assertEqual(verify(final)["ok"], True)
+        self.assertTrue((final / "steps.json").is_file())
+
+    def test_fetch_missing_remote_attempt_is_reported(self):
+        with self.assertRaises(ConfigError) as caught:
+            fetch(self.settings(), "run-1", "attempt-9", self.archive_root)
+        self.assertIn("scp fetch failed", str(caught.exception))
+
+    def test_fetch_refuses_a_nonempty_local_staging(self):
+        staging = attempt_staging(self.archive_root, "run-1", "attempt-1")
+        staging.mkdir(parents=True)
+        (staging / "stale.log").write_text("old\n", encoding="utf-8")
+        with self.assertRaises(ConfigError) as caught:
+            fetch(self.settings(), "run-1", "attempt-1", self.archive_root)
+        self.assertIn("already has files", str(caught.exception))
+
+    def test_settings_reject_unsafe_targets(self):
+        for host, root in (("bad host", "/runs"), ("", "/runs"), ("bench-exec", "relative"),
+                           ("bench-exec", "/runs/"), ("bench-exec", "/a/../b"), ("bench-exec", "/a\x00b")):
+            with self.subTest(host=host, root=root), self.assertRaises(ConfigError):
+                validate_settings(host=host, work_root=root)
+        with self.assertRaises(ConfigError):
+            validate_settings(host="bench-exec", work_root="/runs", python="../python")
+
+    def test_step_contract_rejects_unsafe_values(self):
+        settings = self.settings()
+        for steps in ([], [{"name": "Bad Name", "command": ["true"]}],
+                      [{"name": "a", "command": []}],
+                      [{"name": "a", "command": ["true"], "cwd": "../escape"}],
+                      [{"name": "a", "command": ["true"], "timeout_seconds": 0}],
+                      [{"name": "a", "command": ["true"]}, {"name": "a", "command": ["true"]}],
+                      [{"name": "a", "command": ["true"], "unknown": 1}]):
+            with self.subTest(steps=steps), self.assertRaises(ConfigError):
+                run_steps(settings, "run-1", "attempt-1", steps)
+
+    def test_cli_run_and_fetch(self):
+        steps = [{"name": "prepare", "command": [PYTHON, "-c", "print('cli')"]}]
+        common = ["--ssh-host", "bench-exec", "--work-root", "/runs", "--remote-python", "python",
+                  "--ssh-command", json.dumps([PYTHON, str(FAKES / "fake_ssh.py")]),
+                  "--scp-command", json.dumps([PYTHON, str(FAKES / "fake_scp.py")])]
+        buffer = io.StringIO()
+        with redirect_stdout(buffer):
+            code = main(["run", *common, "--run-id", "run-2", "--attempt-id", "attempt-1",
+                         "--steps", json.dumps(steps)])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(buffer.getvalue())["status"], "passed")
+        buffer = io.StringIO()
+        with redirect_stdout(buffer):
+            code = main(["fetch", *common, "--run-id", "run-2", "--attempt-id", "attempt-1",
+                         "--root", str(self.archive_root)])
+        self.assertEqual(code, 0)
+        self.assertTrue(Path(json.loads(buffer.getvalue())["staging"]).is_dir())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -72,7 +72,7 @@ python -m benchmark_core.workflow resolve benchmark_catalog/workflows/dlrm-small
 
 | 配置 | 默认与约束 |
 |---|---|
-| `execution.transport` | 第一阶段仅 `local`：在启动 Skill/CLI 的宿主机执行 |
+| `execution.transport` | `local`：在启动 Skill/CLI 的宿主机执行；`ssh`：在远端执行机执行，需 `host` 与绝对 `work_root`，见[远程执行](../execution/README.md) |
 | `archive.transport` | 默认 `local`，可选 `ssh` |
 | `archive.host` | local 时为 `localhost`；ssh 时填写已有 SSH 配置别名 |
 | `archive.root` | local 默认入口工作区下 `benchmark-results/archive`；ssh 必须填写目标机绝对 POSIX 路径 |

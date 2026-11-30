@@ -103,13 +103,13 @@ P1-05 可先用明确标识的测试产物实现归档，P1-06 可用同一合�
 2. **批次 B：归档闭环。** 完成 P1-05，把本地与 SSH 作为同一产物协议的两种目的地，验证失败保留和重试。
 3. **批次 C：浏览与后端覆盖。** 完成 P1-06，并在可用 GPU/NPU 上分别验收已实现能力；记录未验证部分。
 
-当前优先：P1-05 的 SSH 归档与 P1-06 的端到端演示；P1-02～P1-04 需要真实设备、镜像 digest 与驱动信息，等节点条件齐备后再实现。
+当前优先：把远程执行接入 P1-02～P1-04 的三步脚本；执行机（119）与归档机（设备2）的拓扑已确定，执行层与取回已实现但未连真实设备。
 
 ## 验证方式（2026-11-30 起）
 
 验证清单放在业务仓库的 `.caw/validation.toml`，由设备1提交并冻结在 S0；设备2以 `task_manifest` profile 执行，只绑定环境（仓库、超时、设备列表）。
 
-- 入口：`.caw/run_validation.py` 跑 `benchmark_core` 88 项、`benchmark_web` 13 项与 4 个结构检查，共 101 项；输出 `CAW_METRIC tests=101` 并写 `validation-summary.json`。
+- 入口：`.caw/run_validation.py` 跑 `benchmark_core` 99 项、`benchmark_web` 13 项与 4 个结构检查，共 112 项；输出 `CAW_METRIC tests=112` 并写 `validation-summary.json`。
 - 清单声明 `exit_code=0`、`finite_metrics=["tests"]`、`required_artifacts=["validation-summary.json"]`；候选代码不能修改清单，服务器只用 S0 版本。
 - 设备1创建 mode2 issue 时不传 `--profile`；报告带 `validation_sha` 与 `validation_digest`，设备1可据此确认验收版本。
 - 2026-11-30：S0=`fdbf907` 在 119 上通过 3 项内置验收（`exit-code-zero` / `finite-tests` / `artifact-1`，caw issue #41），本地计算的 digest `51e8c200…` 与报告一致。
@@ -139,6 +139,7 @@ P1-05 可先用明确标识的测试产物实现归档，P1-06 可用同一合�
 - 2026-11-30：P1-05 本机归档经 caw mode2 在 119 宿主机（device2）验证 `b2781c0`，11 项验收通过（含 archive 13 项与全量 79 项单测，caw issue #40）；#38/#39 为代理断连导致的环境失败，已由 #40 覆盖。仍无 SSH 传输、GPU/NPU 与 Web 证据。
 - 2026-11-30：P1-06 只读 Web 实现（`benchmark_web/`：列表/详情/预览/下载、路径白名单、CSP、`--list`），Web 测试 13 项，`benchmark_core` 79 项仍通过；完整端到端演示待补。
 - 2026-11-30：P1-05 SSH 归档（`preflight`、`scp` 上传、stdin 远端 helper 校验后原子发布）随 `a5d02ef` 在 119 通过 task_manifest 验收（101 项，caw #44/#45）；真实 SSH 目标仍未验证。
-- 2026-11-30：验证入口改为 caw `task_manifest`：仓库新增 `.caw/validation.toml` 与 `.caw/run_validation.py`（88 + 13 项单测、4 个结构检查，共 101 项，声明 `exit_code` / `tests` 指标 / `validation-summary.json` 产物），本地通过。
+- 2026-11-30：远程执行层实现（`execution.transport=ssh`：preflight、步骤 argv、远端日志与 `steps.json`、`scp` 取回），执行测试 9 项、合同测试 2 项，验证套件扩展到 112 项；真实 119 执行机联调留待设备2。
+- 2026-11-30：验证入口改为 caw `task_manifest`：仓库新增 `.caw/validation.toml` 与 `.caw/run_validation.py`（99 + 13 项单测、4 个结构检查，共 112 项，声明 `exit_code` / `tests` 指标 / `validation-summary.json` 产物），本地通过。
 - 2026-11-30：task_manifest 链路在 119 上打通：S0=`fdbf907` 执行冻结清单并通过 `exit-code-zero` / `finite-tests` / `artifact-1` 三项内置验收（caw issue #41），报告 `validation_digest` 与本地一致；该轮同时覆盖 `benchmark_web` 单测。仍未含 GPU/NPU 执行与端到端演示。
 - 当前仍需在实际执行时确定节点、可用容器工具、配方版本和归档路径；远端归档仅在用户显式指定后启用，缺省使用本机。

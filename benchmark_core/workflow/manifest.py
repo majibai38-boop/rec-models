@@ -103,13 +103,23 @@ def _validate_source(value):
 
 
 def _validate_execution(value):
-    _object(value, "transport backend node device_id", "manifest.execution")
-    if value["transport"] not in {"local"}:
-        raise ConfigError("manifest.execution.transport: phase 1 supports only local")
+    if not isinstance(value, dict):
+        raise ConfigError("manifest.execution: expected an object")
+    allowed = {"transport", "backend", "node", "device_id", "host"}
+    unknown = set(value) - allowed
+    missing = {"transport", "backend", "node", "device_id"} - set(value)
+    if unknown or missing:
+        raise ConfigError(f"manifest.execution: unknown={sorted(unknown)}, missing={sorted(missing)}")
+    if value["transport"] not in {"local", "ssh"}:
+        raise ConfigError("manifest.execution.transport: expected local or ssh")
     if value["backend"] not in BACKENDS:
         raise ConfigError("manifest.execution.backend: expected cuda or ascend")
     text(value["device_id"], "manifest.execution.device_id")
     text(value["node"], "manifest.execution.node", True)
+    if value.get("host") is not None:
+        text(value["host"], "manifest.execution.host")
+    elif value["transport"] == "ssh":
+        raise ConfigError("manifest.execution.host: ssh execution requires the SSH alias")
 
 
 def _validate_archive(value):
