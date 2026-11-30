@@ -114,6 +114,7 @@ P1-05 可先用明确标识的测试产物实现归档，P1-06 可用同一合�
 - 设备1创建 mode2 issue 时不传 `--profile`；报告带 `validation_sha` 与 `validation_digest`，设备1可据此确认验收版本。
 - 2026-11-30：S0=`fdbf907` 在 119 上通过 3 项内置验收（`exit-code-zero` / `finite-tests` / `artifact-1`，caw issue #41），本地计算的 digest `51e8c200…` 与报告一致。
 - 2026-11-30：`a5d02ef` 在 119 上通过同样的 3 项内置验收（caw issue #45），覆盖 101 项测试（含 SSH 归档的本地替身测试）；`validation_digest` 仍为 `51e8c200…`，与本地一致。
+- 2026-11-30：`6edf13c`（远程执行层）在 119 上通过同样的 3 项内置验收（caw issue #46），覆盖 112 项测试；`validation_digest` 仍为 `51e8c200…`，清单未改动。
 - 仍属离线软件验证：不含 GPU/NPU 执行、真实 SSH 目标与 Web 端到端演示。
 
 ## 旧计划如何处理
@@ -139,7 +140,7 @@ P1-05 可先用明确标识的测试产物实现归档，P1-06 可用同一合�
 - 2026-11-30：P1-05 本机归档经 caw mode2 在 119 宿主机（device2）验证 `b2781c0`，11 项验收通过（含 archive 13 项与全量 79 项单测，caw issue #40）；#38/#39 为代理断连导致的环境失败，已由 #40 覆盖。仍无 SSH 传输、GPU/NPU 与 Web 证据。
 - 2026-11-30：P1-06 只读 Web 实现（`benchmark_web/`：列表/详情/预览/下载、路径白名单、CSP、`--list`），Web 测试 13 项，`benchmark_core` 79 项仍通过；完整端到端演示待补。
 - 2026-11-30：P1-05 SSH 归档（`preflight`、`scp` 上传、stdin 远端 helper 校验后原子发布）随 `a5d02ef` 在 119 通过 task_manifest 验收（101 项，caw #44/#45）；真实 SSH 目标仍未验证。
-- 2026-11-30：远程执行层实现（`execution.transport=ssh`：preflight、步骤 argv、远端日志与 `steps.json`、`scp` 取回），执行测试 9 项、合同测试 2 项，验证套件扩展到 112 项；真实 119 执行机联调留待设备2。
+- 2026-11-30：远程执行层实现（`execution.transport=ssh`：preflight、步骤 argv、远端日志与 `steps.json`、`scp` 取回），执行测试 9 项、合同测试 2 项，验证套件扩展到 112 项；随 `6edf13c` 在 119 通过 task_manifest 验收（caw #46），真实执行机联调仍留待设备2。
 - 2026-11-30：验证入口改为 caw `task_manifest`：仓库新增 `.caw/validation.toml` 与 `.caw/run_validation.py`（99 + 13 项单测、4 个结构检查，共 112 项，声明 `exit_code` / `tests` 指标 / `validation-summary.json` 产物），本地通过。
 - 2026-11-30：task_manifest 链路在 119 上打通：S0=`fdbf907` 执行冻结清单并通过 `exit-code-zero` / `finite-tests` / `artifact-1` 三项内置验收（caw issue #41），报告 `validation_digest` 与本地一致；该轮同时覆盖 `benchmark_web` 单测。仍未含 GPU/NPU 执行与端到端演示。
 - 当前仍需在实际执行时确定节点、可用容器工具、配方版本和归档路径；远端归档仅在用户显式指定后启用，缺省使用本机。
