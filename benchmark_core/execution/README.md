@@ -10,12 +10,15 @@
     "transport": "ssh",
     "host": "bench-119",
     "work_root": "/srv/recbench/runs",
-    "python": "python3"
+    "python": "python3",
+    "container": {"name": "torch-npu", "work_root": "/workspace/recbench"}
   }
 }
 ```
 
 `transport=local` 保持原样（执行机就是运行 Skill/CLI 的机器）。`host` 必须是已有 SSH 配置别名；`work_root` 必须是远端绝对 POSIX 路径；`python` 默认 `python3`。
+
+`container` 可选：给出正在运行的容器名与**容器内**工作目录，步骤会以 `docker exec -w <容器内 attempt 目录> <name> <argv>` 执行。宿主的 `work_root` 必须 bind-mount 到容器的 `work_root`，否则产物无法取回；`preflight` 会检查容器在运行、镜像、挂载与容器内 Python。
 
 ## 命令
 
@@ -30,6 +33,7 @@ cat > steps.json <<'EOF'
 EOF
 
 python -m benchmark_core.execution run --ssh-host bench-119 --work-root /srv/recbench/runs \
+  --container-name torch-npu --container-work-root /workspace/recbench \
   --run-id r1 --attempt-id attempt-1 --steps-file steps.json
 python -m benchmark_core.execution fetch --ssh-host bench-119 --work-root /srv/recbench/runs \
   --run-id r1 --attempt-id attempt-1 --root benchmark-results/archive
@@ -44,6 +48,14 @@ python -m benchmark_core.archive publish --root benchmark-results/archive --run-
 - 传输/参数错误返回退出码 2，`preflight` 检查远端 Python、目录可写与剩余空间。
 
 `fetch` 用 `scp -r` 把该 attempt 目录复制到本地 staging；随后用已有的 `publish` 校验并原子发布，归档协议与本地一致。
+
+## 容器模式（docker exec）
+
+- 自动步骤**不带 `-it`**：`-t` 会引入终端控制字符，`-i` 也没有必要；helper 使用普通的 `docker exec`。
+- 步骤在容器内执行，stdout/stderr 由宿主的 `docker exec` 捕获并写入宿主 `logs/<step>.log`。
+- 产物写入容器内挂载目录，等同于写宿主 `work_root`，所以 `fetch` 能直接取到；未挂载的路径不会被收集。
+- `preflight` 会返回容器名、镜像 digest、镜像名、容器内 Python 版本；容器未运行或挂载不匹配会直接失败。
+- 暂不管理容器生命周期：容器需预先启动（与 `docker exec -it <name> bash` 的用法一致），P1-02 再负责镜像锁定与启动。
 
 ## 安全边界
 

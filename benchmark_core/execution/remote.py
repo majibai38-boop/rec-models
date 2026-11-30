@@ -1,8 +1,9 @@
-"""SSH execution transport: run step argv on a remote host, then fetch the attempt directory.
+"""SSH execution transport: run steps on a host, optionally inside a long-running container.
 
-The helper is self-contained and receives its JSON payload through an environment variable
-over SSH stdin. Steps are argv arrays (no shell), run inside the attempt directory, and their
-combined output is written to logs/<step>.log; failures stop the remaining steps.
+The helper is self-contained and receives a base64 JSON payload through the SSH environment.
+Steps are argv arrays (no shell). With a container, each step becomes
+``docker exec -w <container work dir> <name> <argv>`` and the host work root must be mounted at
+the container work root so logs and artifacts stay fetchable from the host.
 """
 from __future__ import annotations
 
@@ -21,6 +22,7 @@ from benchmark_core.workflow.state import validate_id
 SSH_ALIAS = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$")
 REMOTE_ROOT = re.compile(r"^/[A-Za-z0-9._/-]+$")
 PYTHON = re.compile(r"^[A-Za-z0-9._/-]{1,200}$")
+CONTAINER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 STEP_NAME = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
 PAYLOAD_ENV = "BENCH_PAYLOAD"
 
@@ -52,20 +54,80 @@ def load_payload():
         fail("invalid payload: %s" % exc)
 
 
-def inside(root, relative):
-    target = (root / relative).resolve()
-    if os.path.commonpath([str(root.resolve()), str(target)]) != str(root.resolve()):
-        fail("step cwd escapes the attempt directory: %r" % (relative,))
-    return target
+def docker_command():
+    raw = os.environ.get("BENCH_DOCKER_JSON", "")
+    if not raw:
+        return ["docker"]
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        fail("BENCH_DOCKER_JSON must be a JSON array")
+    if not isinstance(value, list) or not value or not all(isinstance(item, str) and item for item in value):
+        fail("BENCH_DOCKER_JSON must be a nonempty JSON array of strings")
+    return value
 
 
-def preflight(root):
+def run_quiet(command, timeout=60):
+    try:
+        return subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        fail("could not run %r: %s" % (command, exc))
+
+
+def inspect_container(container):
+    docker = docker_command()
+    result = run_quiet([*docker, "inspect", container["name"]])
+    if result.returncode != 0:
+        fail("docker inspect failed for %r: %s" % (container["name"], (result.stderr or "").strip()[-300:]))
+    try:
+        data = json.loads(result.stdout)
+    except ValueError:
+        fail("docker inspect returned invalid JSON")
+    if not isinstance(data, list) or not data or not isinstance(data[0], dict):
+        fail("docker inspect returned no container")
+    info = data[0]
+    if not (info.get("State") or {}).get("Running"):
+        fail("container is not running: %r" % container["name"])
+    mounts = info.get("Mounts") or []
+    match = None
+    for mount in mounts:
+        if isinstance(mount, dict) and mount.get("Destination") == container["work_root"]:
+            match = mount
+            break
+    if match is None:
+        fail("container work root is not mounted: %r" % container["work_root"])
+    if os.path.realpath(str(match.get("Source"))) != os.path.realpath(container["host_root"]):
+        fail("container mount source does not match the host work root")
+    info["_host_root"] = str(match.get("Source"))
+    return info
+
+
+def preflight(root, container):
     root.mkdir(parents=True, exist_ok=True)
     probe = root / (".probe-%d" % os.getpid())
     probe.write_text("ok", encoding="utf-8")
     probe.unlink()
     usage = shutil.disk_usage(root)
-    return {"status": "ok", "python": "%d.%d" % sys.version_info[:2], "free_bytes": usage.free}
+    result = {"status": "ok", "python": "%d.%d" % sys.version_info[:2], "free_bytes": usage.free}
+    if container:
+        info = inspect_container({**container, "host_root": str(root)})
+        docker = docker_command()
+        version = run_quiet([*docker, "exec", container["name"], container.get("python", "python3"), "-V"])
+        if version.returncode != 0:
+            fail("container python is not runnable: %s" % (version.stderr or "").strip()[-300:])
+        result["container"] = {"name": container["name"],
+                               "image": str(info.get("Image") or ""),
+                               "image_name": str((info.get("Config") or {}).get("Image") or ""),
+                               "work_root": container["work_root"],
+                               "version": (version.stdout or version.stderr or "").strip()}
+    return result
+
+
+def inside(root, relative):
+    target = (root / relative).resolve()
+    if os.path.commonpath([str(root.resolve()), str(target)]) != str(root.resolve()):
+        fail("step cwd escapes the attempt directory: %r" % (relative,))
+    return target
 
 
 def run_steps(root, payload):
@@ -74,9 +136,13 @@ def run_steps(root, payload):
     for value in (run_id, attempt_id):
         if not value or any(ch not in STEP_NAME_OK + "." for ch in value):
             fail("invalid run or attempt id")
+    container = payload.get("container")
     work = root / run_id / attempt_id
     logs = work / "logs"
     logs.mkdir(parents=True, exist_ok=True)
+    docker = docker_command() if container else []
+    if container:
+        inspect_container({**container, "host_root": str(root)})
     results = []
     status = "passed"
     steps = payload.get("steps") or []
@@ -95,10 +161,18 @@ def run_steps(root, payload):
         if type(timeout) is not int or not 1 <= timeout <= 86400:
             fail("invalid timeout for step %r" % (name,))
         cwd = inside(work, step.get("cwd") or ".")
+        if container:
+            container_cwd = "%s/%s/%s" % (container["work_root"], run_id, attempt_id)
+            if (step.get("cwd") or ".") != ".":
+                container_cwd = container_cwd + "/" + step["cwd"]
+            argv = [*docker, "exec", "-w", container_cwd, container["name"], *command]
+            cwd = work
+        else:
+            argv = command
         started = time.time()
         timed_out = False
         try:
-            result = subprocess.run(command, cwd=str(cwd), capture_output=True, text=True, timeout=timeout)
+            result = subprocess.run(argv, cwd=str(cwd), capture_output=True, text=True, timeout=timeout)
             exit_code = result.returncode
             output = (result.stdout or "") + (result.stderr or "")
         except subprocess.TimeoutExpired as exc:
@@ -129,7 +203,7 @@ def main():
     root = Path(root_value)
     action = payload.get("action")
     if action == "preflight":
-        return preflight(root)
+        return preflight(root, payload.get("container"))
     if action == "run":
         return run_steps(root, payload)
     fail("unknown action: %r" % (action,))
@@ -149,7 +223,29 @@ def _command(value, where):
     return list(value)
 
 
-def validate_settings(*, host, work_root, python="python3", ssh_command=("ssh",), scp_command=("scp",)):
+def _container(value):
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise ConfigError("execution.container: expected an object")
+    unknown = set(value) - {"name", "work_root", "python"}
+    if unknown:
+        raise ConfigError(f"execution.container: unknown fields {sorted(unknown)}")
+    name = value.get("name")
+    if not isinstance(name, str) or not CONTAINER.fullmatch(name):
+        raise ConfigError("execution.container.name: expected a docker container name")
+    work_root = value.get("work_root")
+    if (not isinstance(work_root, str) or not REMOTE_ROOT.fullmatch(work_root)
+            or work_root.endswith("/") or any(part in {"", ".", ".."} for part in work_root.split("/")[1:])):
+        raise ConfigError("execution.container.work_root: expected an absolute POSIX path without a trailing slash")
+    python = value.get("python", "python3")
+    if not isinstance(python, str) or not PYTHON.fullmatch(python) or python.endswith("/") or ".." in python.split("/"):
+        raise ConfigError("execution.container.python: expected a command name or absolute path")
+    return {"name": name, "work_root": work_root, "python": python}
+
+
+def validate_settings(*, host, work_root, python="python3", container=None,
+                      ssh_command=("ssh",), scp_command=("scp",)):
     if not isinstance(host, str) or not SSH_ALIAS.fullmatch(host):
         raise ConfigError("execution.ssh_host: expected an existing SSH config alias")
     if not isinstance(work_root, str) or not REMOTE_ROOT.fullmatch(work_root) or work_root.endswith("/"):
@@ -159,7 +255,7 @@ def validate_settings(*, host, work_root, python="python3", ssh_command=("ssh",)
     if (not isinstance(python, str) or not PYTHON.fullmatch(python) or python.endswith("/")
             or ".." in python.split("/")):
         raise ConfigError("execution.remote_python: expected a command name or absolute path")
-    return {"host": host, "work_root": work_root, "python": python,
+    return {"host": host, "work_root": work_root, "python": python, "container": _container(container),
             "ssh_command": _command(ssh_command, "ssh_command"),
             "scp_command": _command(scp_command, "scp_command")}
 
@@ -219,8 +315,12 @@ def _run_helper(settings, payload, *, timeout):
     return payload_result
 
 
+def _payload(settings, extra):
+    return {"root": settings["work_root"], "container": settings.get("container"), **extra}
+
+
 def preflight(settings, *, timeout=120):
-    return _run_helper(settings, {"action": "preflight", "root": settings["work_root"]}, timeout=timeout)
+    return _run_helper(settings, _payload(settings, {"action": "preflight"}), timeout=timeout)
 
 
 def run_steps(settings, run_id, attempt_id, steps, *, timeout=3600):
@@ -228,10 +328,12 @@ def run_steps(settings, run_id, attempt_id, steps, *, timeout=3600):
     validate_id(run_id, "run_id")
     validate_id(attempt_id, "attempt_id")
     cleaned = validate_steps(steps)
-    payload = {"action": "run", "root": settings["work_root"], "run_id": run_id,
-               "attempt_id": attempt_id, "steps": cleaned}
+    payload = _payload(settings, {"action": "run", "run_id": run_id, "attempt_id": attempt_id,
+                                  "steps": cleaned})
     result = _run_helper(settings, payload, timeout=timeout)
     result["remote"] = {"host": settings["host"], "work_root": settings["work_root"]}
+    if settings.get("container"):
+        result["remote"]["container"] = settings["container"]["name"]
     return result
 
 

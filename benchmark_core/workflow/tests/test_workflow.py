@@ -1,4 +1,4 @@
-"""Offline contract tests; none of these results prove hardware execution."""
+﻿"""Offline contract tests; none of these results prove hardware execution."""
 import copy
 import datetime as dt
 import io
@@ -158,6 +158,12 @@ class WorkflowTest(unittest.TestCase):
         resolved = self.resolve()["resolved"]
         self.assertEqual(resolved["execution"], {"transport": "ssh", "host": "bench-exec",
                                                  "work_root": "/srv/recbench/runs", "python": "python3"})
+        container = {"name": "torch-npu", "work_root": "/workspace/runs"}
+        self.workflow["execution"] = {"transport": "ssh", "host": "bench-exec",
+                                      "work_root": "/srv/recbench/runs", "container": container}
+        self.write_documents()
+        resolved = self.resolve()["resolved"]
+        self.assertEqual(resolved["execution"]["container"], {**container, "python": "python3"})
         self.workflow["execution"] = {"transport": "docker"}
         self.write_documents()
         with self.assertRaises(ConfigError):
@@ -435,3 +441,4 @@ class StateTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

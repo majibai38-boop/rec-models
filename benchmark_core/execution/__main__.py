@@ -42,6 +42,9 @@ def main(argv=None):
     common.add_argument("--remote-python", default="python3")
     common.add_argument("--ssh-command", default=None)
     common.add_argument("--scp-command", default=None)
+    common.add_argument("--container-name", default=None, help="Run steps inside this docker container")
+    common.add_argument("--container-work-root", default=None, help="Container path mounted at --work-root")
+    common.add_argument("--container-python", default="python3")
     sub.add_parser("preflight", parents=[common], help="Check the execution host and work root")
     run_cmd = sub.add_parser("run", parents=[common], help="Run steps on the execution host")
     run_cmd.add_argument("--run-id", required=True)
@@ -56,8 +59,14 @@ def main(argv=None):
     fetch_cmd.add_argument("--timeout", type=int, default=900)
     args = parser.parse_args(argv)
     try:
+        if bool(args.container_name) != bool(args.container_work_root):
+            raise ConfigError("--container-name and --container-work-root must be provided together")
+        container = None
+        if args.container_name:
+            container = {"name": args.container_name, "work_root": args.container_work_root,
+                         "python": args.container_python}
         settings = validate_settings(host=args.ssh_host, work_root=args.work_root,
-                                     python=args.remote_python,
+                                     python=args.remote_python, container=container,
                                      ssh_command=_command(args.ssh_command) or ("ssh",),
                                      scp_command=_command(args.scp_command) or ("scp",))
         if args.command == "preflight":

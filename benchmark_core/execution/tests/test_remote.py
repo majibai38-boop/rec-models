@@ -28,6 +28,14 @@ class RemoteExecutionTest(unittest.TestCase):
         self.previous = os.environ.get("FAKE_SSH_ROOT")
         os.environ["FAKE_SSH_ROOT"] = str(self.remote_root)
         self.addCleanup(self._restore)
+        self.previous_docker = {key: os.environ.get(key) for key in
+                                ("BENCH_DOCKER_JSON", "FAKE_CONTAINER_SOURCE", "FAKE_CONTAINER_DEST",
+                                 "FAKE_DOCKER_MODE")}
+        os.environ["BENCH_DOCKER_JSON"] = json.dumps([PYTHON, str(FAKES / "fake_docker.py")])
+        os.environ["FAKE_CONTAINER_SOURCE"] = str(self.remote_root / "runs")
+        os.environ["FAKE_CONTAINER_DEST"] = "/workspace/runs"
+        os.environ.pop("FAKE_DOCKER_MODE", None)
+        self.addCleanup(self._restore_docker)
 
     def _restore(self):
         if self.previous is None:
@@ -35,10 +43,21 @@ class RemoteExecutionTest(unittest.TestCase):
         else:
             os.environ["FAKE_SSH_ROOT"] = self.previous
 
-    def settings(self, root="/runs"):
+    def _restore_docker(self):
+        for key, value in self.previous_docker.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+    def settings(self, root="/runs", container=None):
         return validate_settings(host="bench-exec", work_root=root, python="python",
+                                 container=container,
                                  ssh_command=[PYTHON, str(FAKES / "fake_ssh.py")],
                                  scp_command=[PYTHON, str(FAKES / "fake_scp.py")])
+
+    def container(self):
+        return {"name": "torch-npu", "work_root": "/workspace/runs"}
 
     def steps(self, *, fail=False):
         return [
@@ -67,6 +86,41 @@ class RemoteExecutionTest(unittest.TestCase):
         self.assertTrue((work / "metrics.json").is_file())
         steps_file = json.loads((work / "steps.json").read_text(encoding="utf-8"))
         self.assertEqual(steps_file["status"], "passed")
+
+    def test_container_preflight_checks_running_image_and_mount(self):
+        result = preflight(self.settings(container=self.container()))
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["container"]["name"], "torch-npu")
+        self.assertEqual(result["container"]["work_root"], "/workspace/runs")
+        self.assertIn("Python", result["container"]["version"])
+        self.assertTrue(result["container"]["image"].startswith("sha256:"))
+
+    def test_container_steps_run_through_docker_exec(self):
+        steps = [{"name": "probe", "command": [PYTHON, "-c",
+                                               "import pathlib;pathlib.Path('probe.txt').write_text('inside')"]}]
+        result = run_steps(self.settings(container=self.container()), "run-1", "attempt-1", steps)
+        self.assertEqual(result["status"], "passed")
+        self.assertEqual(result["remote"]["container"], "torch-npu")
+        probe = self.remote_attempt() / "probe.txt"
+        self.assertTrue(probe.is_file())
+        self.assertEqual(probe.read_text(encoding="utf-8"), "inside")
+        self.assertTrue((self.remote_attempt() / "logs" / "probe.log").is_file())
+
+    def test_container_preflight_rejects_stopped_or_unmounted_containers(self):
+        for mode, message in (("not_running", "not running"), ("no_mount", "not mounted")):
+            os.environ["FAKE_DOCKER_MODE"] = mode
+            with self.subTest(mode=mode), self.assertRaises(ConfigError) as caught:
+                preflight(self.settings(container=self.container()))
+            self.assertIn(message, str(caught.exception))
+            os.environ.pop("FAKE_DOCKER_MODE", None)
+
+    def test_container_run_then_fetch_and_publish(self):
+        steps = [{"name": "probe", "command": [PYTHON, "-c", "print('container ok')"]}]
+        run_steps(self.settings(container=self.container()), "run-1", "attempt-1", steps)
+        fetched = fetch(self.settings(container=self.container()), "run-1", "attempt-1", self.archive_root)
+        self.assertTrue((Path(fetched["staging"]) / "logs" / "probe.log").is_file())
+        result = publish(self.archive_root, "run-1", "attempt-1")
+        self.assertEqual(verify(Path(result["path"]))["ok"], True)
 
     def test_failed_step_stops_the_remaining_steps(self):
         result = run_steps(self.settings(), "run-1", "attempt-1", self.steps(fail=True))

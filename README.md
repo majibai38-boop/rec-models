@@ -36,7 +36,7 @@ Skill 负责流程选择、命令调用和结果解释；脚本负责设备操�
 | [设备盘点](benchmark_core/inventory/README.md) | OS/厂商采集 profile、本地采集、原始证据、快照与离线汇总 | 发现设备不等于模型运行就绪 |
 | [环境与实验规划](benchmark_core/planning/README.md) | 环境配方、BenchmarkSpec、兼容性规则、矩阵展开、指纹与阻塞报告 | 不安装环境、不启动容器 |
 | [workflow 合同层](benchmark_core/workflow/README.md) | 单目标解析、分层准入、manifest/指标/产物格式、设备锁与中断记录；`execution` 支持 `local` / `ssh` | 只提供校验和状态基础，不执行三步流程 |
-| [远程执行](benchmark_core/execution/README.md) | `execution.transport=ssh`：preflight、按步骤执行、日志与 `steps.json`、取回 attempt | 仅本地替身测试；不含环境/模型/采集脚本 |
+| [远程执行](benchmark_core/execution/README.md) | `execution.transport=ssh`：preflight、按步骤执行（可选 `docker exec` 容器）、日志与 `steps.json`、取回 attempt | 仅本地替身测试；不含容器生命周期与环境/模型/采集脚本 |
 | [本机与 SSH 归档](benchmark_core/archive/README.md) | staging → 清单 → 校验 → 原子发布 `COMPLETE`；本地与 SSH 共用同一协议；幂等重试与冲突检测 | SSH 只用本地命令替身测试，未连真实目标 |
 | [只读 Web](benchmark_web/README.md) | 扫描 `runs/` 展示列表与详情、指标、文本预览和下载；路径白名单与 CSP | 只读；无数据库索引、无 SSH 拉取、无权限体系 |
 | [rec-benchmark Skill](skills/rec-benchmark/SKILL.md) | 三步编排说明及当前工具使用约定 | 执行入口目前仅有 `check` / `resolve` |

@@ -44,9 +44,13 @@ def _execution(value):
     if value.get("transport") == "local":
         return {"transport": "local"}
     settings = validate_execution_settings(host=value["host"], work_root=value["work_root"],
-                                           python=value.get("python", "python3"))
-    return {"transport": "ssh", "host": settings["host"], "work_root": settings["work_root"],
-            "python": settings["python"]}
+                                           python=value.get("python", "python3"),
+                                           container=value.get("container"))
+    normalized = {"transport": "ssh", "host": settings["host"], "work_root": settings["work_root"],
+                  "python": settings["python"]}
+    if settings["container"]:
+        normalized["container"] = settings["container"]
+    return normalized
 
 
 def validate_workflow(value):
@@ -65,10 +69,11 @@ def validate_workflow(value):
     if transport == "local":
         exact(execution, "transport", "workflow.execution")
     elif transport == "ssh":
-        fields(execution, {"transport", "host", "work_root", "python"},
+        fields(execution, {"transport", "host", "work_root", "python", "container"},
                {"transport", "host", "work_root"}, "workflow.execution")
         validate_execution_settings(host=execution["host"], work_root=execution["work_root"],
-                                    python=execution.get("python", "python3"))
+                                    python=execution.get("python", "python3"),
+                                    container=execution.get("container"))
     else:
         raise ConfigError("workflow.execution.transport: expected local or ssh")
     archive = value["archive"]
