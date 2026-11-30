@@ -118,6 +118,7 @@ P1-05 可先用明确标识的测试产物实现归档，P1-06 可用同一合�
 - 2026-11-30：`a5d02ef` 在 119 上通过同样的 3 项内置验收（caw issue #45），覆盖 101 项测试（含 SSH 归档的本地替身测试）；`validation_digest` 仍为 `51e8c200…`，与本地一致。
 - 2026-11-30：`6edf13c`（远程执行层）在 119 上通过同样的 3 项内置验收（caw issue #46），覆盖 112 项测试；`validation_digest` 仍为 `51e8c200…`，清单未改动。
 - 2026-11-30：`e76cf64`（容器执行）在 119 上通过同样的 3 项内置验收（caw issue #47），覆盖 116 项测试；`validation_digest` 仍为 `51e8c200…`。真实容器联调仍由设备2按仓库 issue #5 的任务卡执行。
+- 2026-11-30：`35d64bb`（运行编排）在 119 上通过同样的 3 项内置验收（caw issue #48），覆盖 122 项测试；`validation_digest` 仍为 `51e8c200…`。
 - 2026-11-30：设备2 → 119 容器真实联调通过（rec-models-fork#5）：容器 `ly_gr_1016`、镜像 `a5_server_test:0902`（digest `bdcd26…f0bfe4`）、`/home` bind-mount、容器内 Python 3.11.0；`preflight` → `run`（容器内 `probe`）→ `fetch` → `publish` → `verify` → 设备2 本地 Web 全部成功。仍无模型训练/测量；`archive.transport=ssh` 的 push 路径与 P1-02 环境脚本未验证。
 - 2026-11-30：P1-02 采用人工优先：不自动拉镜像或重建容器，改为文档化启动/复用 + `preflight` 登记（容器名、镜像 digest、挂载、容器内 Python），见[人工容器环境](manual-container-environment.md)；torch/torch_npu 版本与 smoke 仍人工核对。
 - 2026-11-30：运行编排实现（`benchmark_core.runner`：resolve → preflight → 容器步骤 → manifest 阶段 → fetch → publish），6 项测试；`measure`/`profile` 仍为 skipped，P1-03/P1-04 的模型与测量脚本未实现。
