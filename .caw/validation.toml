@@ -1,0 +1,14 @@
+# Validation manifest frozen at S0 and executed on device 2 (task_manifest profile).
+# It runs the repository's own suite instead of a training entry point, so it declares no
+# dataset/devices/max_steps and only uses the built-in structured checks.
+schema = "caw-validation/v1"
+
+[run]
+command = ["python3", ".caw/run_validation.py"]
+cwd = "."
+timeout_seconds = 1200
+
+[acceptance]
+exit_code = 0
+finite_metrics = ["tests"]
+required_artifacts = ["validation-summary.json"]

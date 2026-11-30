@@ -127,11 +127,14 @@ benchmark_core/
   inventory/       # 设备采集与快照
   planning/        # 环境配方、实验合同与离线计划
   workflow/        # 单目标解析、分层准入与状态/产物合同
+  archive/         # staging / 校验 / 原子发布与本机归档
+benchmark_web/     # 只读 Web：列表、详情、预览与下载
 benchmark_catalog/
   inventory/       # 节点示例与 OS/厂商采集 profile
   environments/    # CUDA / Ascend 环境模板
   experiments/     # 小型 DLRM 实验草案
   workflows/       # 流程与归档配置示例
+.caw/              # caw task_manifest 验证清单与入口
 skills/
   rec-benchmark/   # Skill 流程骨架
 docs/              # 平台方案、实施计划、分支边界
@@ -145,20 +148,29 @@ docs/              # 平台方案、实施计划、分支边界
 
 ```console
 python -m unittest discover -s benchmark_core -v
+python -m unittest discover -s benchmark_web -v
 ```
+
+或一次跑完验证清单：
+
+```console
+python .caw/run_validation.py
+```
+
+`.caw/validation.toml` 是 caw `task_manifest` 的验收清单：它固定到 S0，由设备2 读取执行，声明 `exit_code=0`、`tests` 有限数值和 `validation-summary.json` 产物；候选代码不能放宽这些标准。清单不接受数据集、设备或训练参数，因为本仓库的验证是离线软件套件。
 
 合成设备输出和合同测试验证软件行为；GPU/NPU 运行、计时与 trace 采集须由真实目标节点单独验收。
 
 | 任务 | 当前进度 |
 |---|---|
-| P1-01：Skill 与运行/归档合同 | 合同层与 Skill 骨架已实现，完整执行验收待完成 |
+| P1-01：Skill 与运行/归档合同 | 合同层与 Skill 骨架已实现，119 上 9 项离线验收通过；完整执行验收待完成 |
 | P1-02：环境搭建 | 待实现 |
 | P1-03：小型 DLRM 运行 | 待实现 |
 | P1-04：性能采集 | 待实现 |
-| P1-05：本地与 SSH 归档 | 目的地与产物合同已定义，传输/发布待实现 |
-| P1-06：只读 Web | 待实现 |
+| P1-05：本地与 SSH 归档 | 本机发布/校验已实现（119 上 11 项验收通过）；SSH 传输待实现 |
+| P1-06：只读 Web | 列表/详情/预览/下载已实现；SSH 归档与完整端到端演示待完成 |
 
-下一步优先实现环境准备脚本，再接入模型短跑与测量，逐步完成“Skill 执行 → 归档 → Web 浏览”的完整流程。
+下一步优先补齐 SSH 归档与端到端演示；环境准备、模型短跑和测量需要真实设备后再验收。
 
 - [第一阶段方案](docs/recommendation-benchmark-platform-proposal.md)：范围、三步职责、归档和 Web 设计。
 - [实施计划与验收](docs/recommendation-benchmark-platform-roadmap.md)：P1-01～P1-06 的任务、依赖与完成证据。
