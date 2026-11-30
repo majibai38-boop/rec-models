@@ -55,7 +55,7 @@ python -m benchmark_core.archive publish --root benchmark-results/archive --run-
 - 步骤在容器内执行，stdout/stderr 由宿主的 `docker exec` 捕获并写入宿主 `logs/<step>.log`。
 - 产物写入容器内挂载目录，等同于写宿主 `work_root`，所以 `fetch` 能直接取到；未挂载的路径不会被收集。
 - `preflight` 会返回容器名、镜像 digest、镜像名、容器内 Python 版本；容器未运行或挂载不匹配会直接失败。
-- 暂不管理容器生命周期：容器需预先启动（与 `docker exec -it <name> bash` 的用法一致），P1-02 再负责镜像锁定与启动。
+- 暂不管理容器生命周期：容器需预先启动或复用（与 `docker exec -it <name> bash` 的用法一致）。镜像登记、启动命令与人工检查见[人工容器环境](../../docs/manual-container-environment.md)，P1-02 再自动化。
 
 ## 安全边界
 
